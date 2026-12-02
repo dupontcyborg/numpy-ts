@@ -52,7 +52,7 @@ numpy-ts is now roughly **1.3x faster than NumPy** over the suite (see [benchmar
 ### Breaking
 
 * **`einsum_path` returns `[Array<string | number[]>, string]`.** The path now carries NumPy's `'einsum_path'` marker as its first element, so the runtime output matches `np.einsum_path` exactly. Callers indexing into the path must skip element 0; `path.slice(1) as number[][]`.
-* **`real`, `real_if_close`, `round`/`around` (integer input, `decimals >= 0`) and `apply_along_axis` now return views**, matching NumPy. Writes to a result or to an `apply_along_axis` callback argument. Call `.copy()` if you relied on the old copying behavior. `base` is set on exactly the results that alias, so it is a reliable test rather than a dtype guess. See [views and copies](/latest/guides/views-copies).
+* **`real`, `real_if_close`, `round`/`around` (integer input, `decimals >= 0`) and `apply_along_axis` now return views**, matching NumPy. Writes to a result or to an `apply_along_axis` callback argument now reach the input array. Call `.copy()` if you relied on the old copying behavior. `base` is set on exactly the results that alias, so it is a reliable test rather than a dtype guess. See [views and copies](/latest/guides/views-copies).
 
 ### New WASM SIMD kernels
 
