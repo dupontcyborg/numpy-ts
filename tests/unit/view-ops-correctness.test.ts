@@ -16,6 +16,8 @@ import {
   cumprod,
   cumsum,
   dot,
+  linalg,
+  matmul,
   sort,
   variance,
 } from '../../src';
@@ -407,6 +409,88 @@ describe('Operations on views/slices', () => {
       const a = array([2, 4, 6, 8, 10]);
       const result = a.slice('::2').multiply(3).toArray();
       expect(result).toEqual([6, 18, 30]); // [2,6,10] * 3
+    });
+  });
+
+  // ========================================
+  // Linear algebra on views
+  // ========================================
+  describe('linalg on transposed, stepped and offset views', () => {
+    const rows = [
+      [4, 1, 2],
+      [0, 3, 1],
+      [5, 2, 6],
+    ];
+
+    // Each view holds exactly `rows`; only the memory layout differs.
+    const layouts = (dtype: 'float64' | 'float32' | 'int32') => {
+      const flipped = [...rows].reverse().map((r) => [...r].reverse());
+      const wide = rows.map((r) => r.flatMap((v) => [v, 99]));
+      const padded = [[9, 9, 9], ...rows];
+      const cols = rows.map((_, j) => rows.map((r) => r[j]!));
+      return {
+        transposed: array(cols, dtype).T,
+        stepped: array(wide, dtype).slice(':', '::2'),
+        steppedTransposed: array(
+          cols.flatMap((r) => [r, [99, 99, 99]]),
+          dtype,
+        ).slice('::2').T,
+        reversed: array(flipped, dtype).slice('::-1', '::-1'),
+        offset: array(padded, dtype).slice('1:'),
+      };
+    };
+
+    const expectClose = (got: unknown, want: unknown) => {
+      const g = (got as number[][]).flat();
+      const w = (want as number[][]).flat();
+      expect(g.length).toBe(w.length);
+      for (let i = 0; i < w.length; i++) expect(g[i]).toBeCloseTo(w[i]!, 4);
+    };
+
+    for (const dtype of ['float64', 'float32', 'int32'] as const) {
+      const plain = array(rows, dtype);
+      const b = array([1, 2, 3], dtype);
+      const B = array(
+        [
+          [1, 0],
+          [2, 1],
+          [0, 3],
+        ],
+        dtype,
+      );
+      for (const [name, view] of Object.entries(layouts(dtype))) {
+        it(`${dtype} ${name}: inv, solve, det, slogdet and matmul match a plain array`, () => {
+          expect(view.toArray()).toEqual(rows);
+          expectClose(linalg.inv(view).toArray(), linalg.inv(plain).toArray());
+          expectClose(linalg.solve(view, b).toArray(), linalg.solve(plain, b).toArray());
+          expectClose(linalg.solve(view, B).toArray(), linalg.solve(plain, B).toArray());
+          expect(linalg.det(view)).toBeCloseTo(linalg.det(plain) as number, 3);
+          expect(Number(linalg.slogdet(view).logabsdet)).toBeCloseTo(
+            Number(linalg.slogdet(plain).logabsdet),
+            4,
+          );
+          expectClose(matmul(view, B).toArray(), matmul(plain, B).toArray());
+          expectClose(matmul(plain, view).toArray(), matmul(plain, plain).toArray());
+          expectClose(matmul(view, view).toArray(), matmul(plain, plain).toArray());
+        });
+      }
+    }
+
+    it('inv(A.T) is the transpose of inv(A)', () => {
+      const a = array([
+        [1, 2],
+        [3, 4],
+      ]);
+      expectClose(linalg.inv(a.T).toArray(), [
+        [-2, 1.5],
+        [1, -0.5],
+      ]);
+    });
+
+    it('solve reads a stepped right-hand side', () => {
+      const a = array(rows);
+      const b = array([1, 99, 2, 99, 3]).slice('::2');
+      expectClose([linalg.solve(a, b).toArray()], [linalg.solve(a, array([1, 2, 3])).toArray()]);
     });
   });
 });
