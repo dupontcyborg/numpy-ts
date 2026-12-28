@@ -422,6 +422,13 @@ describe('Searching Functions', () => {
       expect(result).toBe(3);
     });
 
+    it('counts int16 and uint16 past the 16-bit lane limit', () => {
+      // 65536 SIMD steps of 8 lanes used to wrap every counter back to zero
+      const size = 65536 * 8 + 3;
+      expect(count_nonzero(ones([size], 'int16'))).toBe(size);
+      expect(count_nonzero(ones([size], 'uint16'))).toBe(size);
+    });
+
     it('counts along axis', () => {
       const arr = array([
         [1, 0, 2],
