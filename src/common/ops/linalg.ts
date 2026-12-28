@@ -909,39 +909,22 @@ function matmul2D(a: ArrayStorage, b: ArrayStorage): ArrayStorage {
       return Float64Array.from(storage.data as Float32Array);
     return Float64Array.from(Array.from(storage.data as ArrayLike<number>).map(Number));
   };
-  let aData = toF64(a);
-  let bData = toF64(b);
 
-  if (a.offset > 0) {
-    aData = aData.subarray(a.offset) as Float64Array;
-  }
-  if (b.offset > 0) {
-    bData = bData.subarray(b.offset) as Float64Array;
-  }
-
-  const [aStrideRow = 0, aStrideCol = 0] = a.strides;
-  const [bStrideRow = 0, bStrideCol = 0] = b.strides;
-
-  const aIsTransposed = aStrideCol > aStrideRow;
-  const bIsTransposed = bStrideCol > bStrideRow;
-
-  const transA: Transpose = aIsTransposed ? 'transpose' : 'no-transpose';
-  const transB: Transpose = bIsTransposed ? 'transpose' : 'no-transpose';
-
-  let lda: number;
-  let ldb: number;
-
-  if (aIsTransposed) {
-    lda = aStrideCol;
-  } else {
-    lda = aStrideRow;
-  }
-
-  if (bIsTransposed) {
-    ldb = bStrideCol;
-  } else {
-    ldb = bStrideRow;
-  }
+  // dgemm addresses a matrix with a single leading dimension, so one of its two
+  // strides has to be 1. Other views (stepped, reversed, broadcast) are copied.
+  const toBlas = (s: ArrayStorage): { data: Float64Array; ld: number; trans: Transpose } => {
+    const [rows = 0, cols = 0] = s.shape;
+    const [strideRow = 0, strideCol = 0] = s.strides;
+    if (strideCol === 1 && strideRow >= cols) {
+      return { data: toF64(s).subarray(s.offset), ld: strideRow, trans: 'no-transpose' };
+    }
+    if (strideRow === 1 && strideCol >= rows) {
+      return { data: toF64(s).subarray(s.offset), ld: strideCol, trans: 'transpose' };
+    }
+    return { data: toContiguousFloat64(s), ld: cols, trans: 'no-transpose' };
+  };
+  const { data: aData, ld: lda, trans: transA } = toBlas(a);
+  const { data: bData, ld: ldb, trans: transB } = toBlas(b);
 
   const result = ArrayStorage.zeros([m, n], 'float64');
 
@@ -4490,11 +4473,18 @@ function luDecomposition(a: ArrayStorage): { lu: ArrayStorage; piv: number[]; si
   // Real path: use direct array access for speed
   const lu = ArrayStorage.zeros([size, cols], 'float64');
   const luData = lu.data as Float64Array;
-  const aData = a.data;
 
-  // Fast copy
-  for (let i = 0; i < size * cols; i++) {
-    luData[i] = Number(aData[i]);
+  // Copy in row-major order. Transposed and sliced views need their strides.
+  if (a.isCContiguous) {
+    const aData = a.data;
+    const off = a.offset;
+    for (let i = 0; i < size * cols; i++) {
+      luData[i] = Number(aData[off + i]);
+    }
+  } else {
+    for (let i = 0; i < size * cols; i++) {
+      luData[i] = Number(a.iget(i));
+    }
   }
 
   const piv: number[] = Array.from({ length: size }, (_, i) => i);
@@ -4901,12 +4891,11 @@ function solveVector(a: ArrayStorage, b: ArrayStorage): ArrayStorage {
   const { lu, piv } = luDecomposition(a);
   try {
     const luData = lu.data as Float64Array;
-    const bData = b.data;
 
-    // Apply permutation to b - direct array access
+    // Apply permutation to b (iget: b may be a view)
     const pb = new Float64Array(size);
     for (let i = 0; i < size; i++) {
-      pb[i] = Number(bData[piv[i]!]);
+      pb[i] = Number(b.iget(piv[i]!));
     }
 
     // Forward substitution (L @ y = Pb) - direct array access
