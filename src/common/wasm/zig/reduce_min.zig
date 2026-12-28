@@ -3,10 +3,17 @@
 //! Reduction: result = min(a[0..N])
 //! Unsigned variants needed — comparison is sign-dependent.
 
+const std = @import("std");
 const simd = @import("simd.zig");
 
+/// Lane-wise min that keeps NaN from either side. The comparison is false when v is
+/// NaN, which selects v; the second test keeps a NaN that is already in acc.
+inline fn pickMin(comptime T: type, comptime W: comptime_int, acc: @Vector(W, T), v: @Vector(W, T)) @Vector(W, T) {
+    return @select(T, (acc < v) | (acc != acc), acc, v);
+}
+
 /// Returns the mimimum f64 element. Returns 0 if N=0.
-/// Note: NaN is considered less than any number, so reduce_min_f64([NaN], 1) returns NaN.
+/// NaN propagates: if any element is NaN the result is NaN, like NumPy.
 export fn reduce_min_f64(a: [*]const f64, N: u32) f64 {
     if (N == 0) return 0;
     const n_simd = N & ~@as(u32, 1);
@@ -14,22 +21,26 @@ export fn reduce_min_f64(a: [*]const f64, N: u32) f64 {
     var i: u32 = 1;
     if (n_simd >= 2) {
         var acc = simd.load2_f64(a, 0);
+        // Track NaN apart from the comparison: that keeps the min a single SIMD op
+        var has_nan = acc != acc;
         i = 2;
         while (i < n_simd) : (i += 2) {
             const v = simd.load2_f64(a, i);
             acc = @select(f64, acc < v, acc, v);
+            has_nan = has_nan | (v != v);
         }
+        if (@reduce(.Or, has_nan)) return std.math.nan(f64);
         result = if (acc[0] < acc[1]) acc[0] else acc[1];
         i = n_simd;
     }
     while (i < N) : (i += 1) {
-        if (a[i] < result) result = a[i];
+        if (a[i] < result or a[i] != a[i]) result = a[i];
     }
     return result;
 }
 
 /// Returns the mimimum f32 element. Returns 0 if N=0.
-/// Note: NaN is considered less than any number, so reduce_min_f32([NaN], 1) returns NaN.
+/// NaN propagates: if any element is NaN the result is NaN, like NumPy.
 export fn reduce_min_f32(a: [*]const f32, N: u32) f32 {
     if (N == 0) return 0;
     const n_simd = N & ~@as(u32, 3);
@@ -37,11 +48,15 @@ export fn reduce_min_f32(a: [*]const f32, N: u32) f32 {
     var i: u32 = 1;
     if (n_simd >= 4) {
         var acc = simd.load4_f32(a, 0);
+        // Track NaN apart from the comparison: that keeps the min a single SIMD op
+        var has_nan = acc != acc;
         i = 4;
         while (i < n_simd) : (i += 4) {
             const v = simd.load4_f32(a, i);
             acc = simd.min_f32x4(acc, v);
+            has_nan = has_nan | (v != v);
         }
+        if (@reduce(.Or, has_nan)) return std.math.nan(f32);
         result = acc[0];
         inline for (1..4) |lane| {
             if (acc[lane] < result) result = acc[lane];
@@ -49,7 +64,7 @@ export fn reduce_min_f32(a: [*]const f32, N: u32) f32 {
         i = n_simd;
     }
     while (i < N) : (i += 1) {
-        if (a[i] < result) result = a[i];
+        if (a[i] < result or a[i] != a[i]) result = a[i];
     }
     return result;
 }
@@ -296,10 +311,10 @@ fn stridedMinFloat(comptime T: type, comptime W: comptime_int, a: [*]const T, ou
             while (i < IW) : (i += W) {
                 const acc: VT = @as(*align(1) const VT, @ptrCast(out + ob + i)).*;
                 const v: VT = @as(*align(1) const VT, @ptrCast(a + row + i)).*;
-                @as(*align(1) VT, @ptrCast(out + ob + i)).* = @select(T, acc < v, acc, v);
+                @as(*align(1) VT, @ptrCast(out + ob + i)).* = pickMin(T, W, acc, v);
             }
             while (i < I) : (i += 1) {
-                if (a[row + i] < out[ob + i]) out[ob + i] = a[row + i];
+                if (a[row + i] < out[ob + i] or a[row + i] != a[row + i]) out[ob + i] = a[row + i];
             }
         }
     }
@@ -520,4 +535,37 @@ test "reduce_min_strided_u8 basic" {
     var out = [_]u8{0};
     reduce_min_strided_u8(&a, &out, 1, 3, 1);
     try testing.expectEqual(out[0], 1);
+}
+
+test "reduce_min float: NaN propagates from every position" {
+    const testing = @import("std").testing;
+    inline for (.{ f64, f32 }) |T| {
+        const kernel = if (T == f64) reduce_min_f64 else reduce_min_f32;
+        for (1..12) |n| {
+            for (0..n) |pos| {
+                var a: [12]T = undefined;
+                for (0..n) |i| a[i] = @floatFromInt(i);
+                a[pos] = std.math.nan(T);
+                try testing.expect(kernel(&a, @intCast(n)) != kernel(&a, @intCast(n)));
+            }
+        }
+    }
+}
+
+test "reduce_min_strided float: NaN stays in its own output" {
+    const testing = @import("std").testing;
+    inline for (.{ f64, f32 }) |T| {
+        const kernel = if (T == f64) reduce_min_strided_f64 else reduce_min_strided_f32;
+        // 1 x 3 x 5: reduce the middle axis, NaN at (row, col)
+        for (0..3) |row| {
+            for (0..5) |col| {
+                var a: [15]T = undefined;
+                for (0..15) |i| a[i] = @floatFromInt(i);
+                a[row * 5 + col] = std.math.nan(T);
+                var out: [5]T = undefined;
+                kernel(&a, &out, 1, 3, 5);
+                for (0..5) |i| try testing.expectEqual(i == col, out[i] != out[i]);
+            }
+        }
+    }
 }

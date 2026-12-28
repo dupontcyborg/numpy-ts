@@ -3,7 +3,16 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { array, nancumprod, nancumsum, nanmedian, nanpercentile, nanquantile } from '../../src';
+import {
+  array,
+  nancumprod,
+  nancumsum,
+  nanmax,
+  nanmedian,
+  nanmin,
+  nanpercentile,
+  nanquantile,
+} from '../../src';
 
 describe('Reductions with Axis Support', () => {
   describe('sum()', () => {
@@ -878,5 +887,50 @@ describe('Reductions with Axis Support', () => {
       const result = nanpercentile(arr, 50, 0, true) as any;
       expect(result.shape).toEqual([1, 2]);
     });
+  });
+
+  describe('min() and max() propagate NaN', () => {
+    // 5 elements stay on the JavaScript loop, 65 reach the WASM kernel and its tail
+    for (const dtype of ['float64', 'float32', 'float16'] as const) {
+      for (const size of [5, 65]) {
+        it(`${dtype}, ${size} elements, NaN in any position`, () => {
+          for (let pos = 0; pos < size; pos++) {
+            const values = Array.from({ length: size }, (_, i) => i + 1);
+            values[pos] = NaN;
+            const a = array(values, dtype);
+            const tail = array([0, ...values], dtype).slice('1:');
+            const reversed = array(values, dtype).slice('::-1');
+            for (const x of [a, tail, reversed]) {
+              expect(x.min()).toBeNaN();
+              expect(x.max()).toBeNaN();
+            }
+            // The NaN-skipping versions must keep skipping it
+            expect(nanmin(a)).toBe(pos === 0 ? 2 : 1);
+            expect(nanmax(a)).toBe(pos === size - 1 ? size - 1 : size);
+          }
+        });
+      }
+
+      it(`${dtype}, along an axis only the affected results are NaN`, () => {
+        for (const [rows, cols] of [
+          [3, 4],
+          [8, 9],
+        ] as const) {
+          const values = Array.from({ length: rows }, (_, i) =>
+            Array.from({ length: cols }, (_, j) => i * cols + j),
+          );
+          values[1]![2] = NaN;
+          const a = array(values, dtype);
+          for (const x of [a.min(0), a.max(0)]) {
+            const out = (x as ReturnType<typeof array>).toArray() as number[];
+            expect(out.map(Number.isNaN)).toEqual(out.map((_, j) => j === 2));
+          }
+          for (const x of [a.min(1), a.max(1)]) {
+            const out = (x as ReturnType<typeof array>).toArray() as number[];
+            expect(out.map(Number.isNaN)).toEqual(out.map((_, i) => i === 1));
+          }
+        }
+      });
+    }
   });
 });
