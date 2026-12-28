@@ -797,14 +797,20 @@ export function max(
       let maxVal = data[off]!;
       if (off === 0) {
         for (let i = 1; i < size; i++) {
-          if (data[i]! > maxVal) {
-            maxVal = data[i]!;
+          const val = data[i]!;
+          if (val > maxVal) {
+            maxVal = val;
+          } else if (Number.isNaN(val)) {
+            return NaN;
           }
         }
       } else {
         for (let i = 1; i < size; i++) {
-          if (data[off + i]! > maxVal) {
-            maxVal = data[off + i]!;
+          const val = data[off + i]!;
+          if (val > maxVal) {
+            maxVal = val;
+          } else if (Number.isNaN(val)) {
+            return NaN;
           }
         }
       }
@@ -815,6 +821,8 @@ export function max(
         const val = storage.iget(i);
         if (val > maxVal) {
           maxVal = val;
+        } else if (Number.isNaN(val)) {
+          return NaN;
         }
       }
       return typeof maxVal === 'bigint' ? maxVal : Number(maxVal);
@@ -906,6 +914,9 @@ export function max(
         const val = Number(data[bufIdx]!);
         if (val > maxVal) {
           maxVal = val;
+        } else if (Number.isNaN(val)) {
+          maxVal = NaN;
+          break;
         }
         bufIdx += axisStr;
       }
@@ -1328,14 +1339,20 @@ export function min(
       let minVal = data[off]!;
       if (off === 0) {
         for (let i = 1; i < size; i++) {
-          if (data[i]! < minVal) {
-            minVal = data[i]!;
+          const val = data[i]!;
+          if (val < minVal) {
+            minVal = val;
+          } else if (Number.isNaN(val)) {
+            return NaN;
           }
         }
       } else {
         for (let i = 1; i < size; i++) {
-          if (data[off + i]! < minVal) {
-            minVal = data[off + i]!;
+          const val = data[off + i]!;
+          if (val < minVal) {
+            minVal = val;
+          } else if (Number.isNaN(val)) {
+            return NaN;
           }
         }
       }
@@ -1346,6 +1363,8 @@ export function min(
         const val = storage.iget(i);
         if (val < minVal) {
           minVal = val;
+        } else if (Number.isNaN(val)) {
+          return NaN;
         }
       }
       return typeof minVal === 'bigint' ? minVal : Number(minVal);
@@ -1437,6 +1456,9 @@ export function min(
         const val = Number(data[bufIdx]!);
         if (val < minVal) {
           minVal = val;
+        } else if (Number.isNaN(val)) {
+          minVal = NaN;
+          break;
         }
         bufIdx += axisStr;
       }
